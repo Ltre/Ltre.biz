@@ -10,6 +10,7 @@ import (
 	"github.com/richardwilkes/unison"
 	"github.com/richardwilkes/unison/enums/align"
 	"github.com/richardwilkes/unison/enums/behavior"
+	"ltre.biz/codex-maintain/assets"
 	"ltre.biz/codex-maintain/internal/desktop"
 	"ltre.biz/codex-maintain/internal/doctor"
 	"ltre.biz/codex-maintain/internal/proxy"
@@ -28,6 +29,12 @@ type app struct {
 	resultArea       *unison.Panel
 	leftColumn       *unison.Panel
 	rightColumn      *unison.Panel
+	toolsPanel       *unison.Panel
+	logsPanel        *unison.Panel
+	toolButtons      []*unison.Button
+	toolOutput       *unison.Field
+	toolCancel       context.CancelFunc
+	toolGeneration   int
 	rawButton        *unison.Button
 	logButton        *unison.Button
 	diagnosticLog    *unison.Field
@@ -61,6 +68,9 @@ func newApp() (*app, error) {
 	if err != nil {
 		return nil, err
 	}
+	if icon, iconErr := unison.NewImageFromBytes(assets.IconPNG, geom.NewPoint(1, 1)); iconErr == nil {
+		w.SetTitleIcons([]*unison.Image{icon})
+	}
 	a := &app{window: w, root: w.Content()}
 	a.root.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 10})
 	a.root.SetBorder(unison.NewEmptyBorder(geom.NewUniformInsets(24)))
@@ -90,6 +100,7 @@ func newApp() (*app, error) {
 	a.candidates.ChoiceMadeCallback = func(p *unison.PopupMenu[string], index int, item string) { p.SelectIndex(index); a.path.SetText(item) }
 	row := unison.NewPanel()
 	row.SetLayout(&unison.FlexLayout{Columns: 3, HSpacing: 10})
+	row.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 	a.root.AddChild(row)
 	a.diagnose = unison.NewButton()
 	styleButton(a.diagnose, true)
@@ -141,25 +152,35 @@ func newApp() (*app, error) {
 	scroll.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, VAlign: align.Fill, HGrab: true, VGrab: true})
 	a.leftColumn.AddChild(scroll)
 	a.rightColumn = unison.NewPanel()
-	a.rightColumn.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 12})
-	a.rightColumn.SetBorder(unison.NewCompoundBorder(unison.NewLineBorder(borderColor, geom.NewUniformSize(11), geom.NewUniformInsets(1), false), unison.NewEmptyBorder(geom.NewUniformInsets(16))))
-	paintSurface(a.rightColumn, cardColor, 11)
+	a.rightColumn.SetLayout(&sidebarRows{gap: 10})
 	a.resultArea.AddChild(a.rightColumn)
-	a.rightColumn.AddChild(makeLabel("日志与记录", 14, textColor, true))
-	a.rightColumn.AddChild(makeLabel("在窗口内查看完整内容", 12, mutedColor, false))
+	a.buildToolsPanel()
+	a.logsPanel = unison.NewPanel()
+	a.logsPanel.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 8})
+	styleSidebarCard(a.logsPanel)
+	a.rightColumn.AddChild(a.logsPanel)
+	a.logsPanel.AddChild(makeLabel("日志与记录", 14, textColor, true))
+	logRow := unison.NewPanel()
+	logRow.SetLayout(&unison.FlexLayout{Columns: 2, HSpacing: 6})
+	logRow.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
+	a.logsPanel.AddChild(logRow)
 	a.rawButton = unison.NewButton()
 	styleButton(a.rawButton, false)
-	a.rawButton.SetTitle("展开完整诊断日志")
+	a.rawButton.Font = font(10, true)
+	a.rawButton.HMargin = 5
+	a.rawButton.SetTitle("诊断完整日志")
 	a.rawButton.SetEnabled(false)
 	a.rawButton.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 	a.rawButton.ClickCallback = func() { a.openViewer("diagnostic") }
-	a.rightColumn.AddChild(a.rawButton)
+	logRow.AddChild(a.rawButton)
 	a.logButton = unison.NewButton()
 	styleButton(a.logButton, false)
+	a.logButton.Font = font(10, true)
+	a.logButton.HMargin = 5
 	a.logButton.SetTitle("查看操作记录")
 	a.logButton.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 	a.logButton.ClickCallback = func() { a.openViewer("operations") }
-	a.rightColumn.AddChild(a.logButton)
+	logRow.AddChild(a.logButton)
 	a.diagnosticLog = unison.NewMultiLineField()
 	a.diagnosticLog.Font = font(13, false)
 	a.diagnosticLog.EditableInk = cardColor

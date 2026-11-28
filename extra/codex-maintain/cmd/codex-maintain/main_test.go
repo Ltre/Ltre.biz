@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"image/png"
 	"math"
 	"os"
@@ -17,7 +18,14 @@ import (
 )
 
 func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
-	oldDiscover, oldActive, oldDoctor := discoverCandidates, discoverActive, runDoctorReport
+	oldDiscover, oldActive, oldDoctor, oldUtility := discoverCandidates, discoverActive, runDoctorReport, executeUtility
+	executeUtility = func(_ context.Context, id, exe string) (string, error) {
+		result := "mock utility " + id + " " + exe
+		if id == "all" {
+			result += "\n" + strings.Repeat("long mocked output\n", 100) + "last output line"
+		}
+		return result, nil
+	}
 	discoverCandidates = func(string) ([]doctor.Candidate, error) { return []doctor.Candidate{{Path: `C:\mock\codex.exe`}}, nil }
 	discoverActive = func() ([]string, error) { return nil, nil }
 	var healthy atomic.Bool
@@ -31,7 +39,9 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 			{ID: "state.threads", Status: "fail", Summary: "会话文件与状态数据库之间的索引记录不一致，请查看完整诊断结果确认具体原因"},
 		}, Raw: "{\n" + strings.Repeat("mock report line\n", 100) + "last report line\n}", Stderr: "mock stderr line"}, nil
 	}
-	t.Cleanup(func() { discoverCandidates, discoverActive, runDoctorReport = oldDiscover, oldActive, oldDoctor })
+	t.Cleanup(func() {
+		discoverCandidates, discoverActive, runDoctorReport, executeUtility = oldDiscover, oldActive, oldDoctor, oldUtility
+	})
 	var ui *app
 	var err error
 	screen, e := unison.StartHeadless(unison.HeadlessConfig{Width: 1100, Height: 850}, unison.StartupFinishedCallback(func() { ui, err = newApp() }))
@@ -47,6 +57,22 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 	if initialRows != 0 {
 		t.Fatal("problem cards shown before diagnosis")
 	}
+	testCtx, testCancel := context.WithCancel(context.Background())
+	defer testCancel()
+	screen.Do(func() { ui.cancel = testCancel; ui.setBusy(true) })
+	screen.Sync()
+	screen.Do(func() {
+		button := ui.cancelButton.RectToRoot(ui.cancelButton.ContentRect(true))
+		row := ui.diagnose.Parent().RectToRoot(ui.diagnose.Parent().ContentRect(true))
+		if ui.cancelButton.Parent() == nil || button.Width < 50 || button.Right() > row.Right()+1 {
+			t.Errorf("cancel button is clipped: button=%v row=%v", button, row)
+		}
+	})
+	screen.Click(screen.PanelCenter(ui.cancelButton))
+	if !errors.Is(testCtx.Err(), context.Canceled) {
+		t.Fatal("cancel button did not cancel the active operation")
+	}
+	screen.Do(func() { ui.setBusy(false) })
 	screen.Click(screen.PanelCenter(ui.diagnose))
 	deadline := time.Now().Add(3 * time.Second)
 	var done bool
@@ -93,8 +119,18 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 					}
 				}
 			}
-			if ui.rawButton.Parent() != ui.rightColumn || ui.logButton.Parent() != ui.rightColumn {
-				t.Error("log buttons must belong to right column")
+			if ui.rawButton.Parent() == nil || ui.rawButton.Parent() != ui.logButton.Parent() || ui.rawButton.Parent().Parent() != ui.logsPanel {
+				t.Error("log buttons must share a row in the logs section")
+			}
+			logsRect := ui.logsPanel.RectToRoot(ui.logsPanel.ContentRect(false))
+			rawRect := ui.rawButton.RectToRoot(ui.rawButton.ContentRect(true))
+			logRect := ui.logButton.RectToRoot(ui.logButton.ContentRect(true))
+			if rawRect.Right() > logRect.X+1 || logRect.Right() > logsRect.Right()+1 || rawRect.Y != logRect.Y {
+				t.Errorf("log buttons overlap or overflow at width %v: %v %v (section %v)", width, rawRect, logRect, logsRect)
+			}
+			top, bottom := ui.toolsPanel.FrameRect().Height, ui.logsPanel.FrameRect().Height
+			if top+bottom <= 0 || math.Abs(float64(top/(top+bottom))-0.7) > 0.002 {
+				t.Errorf("sidebar should divide height 70/30: %v/%v", top, bottom)
 			}
 		})
 	}
@@ -179,7 +215,7 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 	screen.Do(func() { ui.setLog("模拟后台状态更新") })
 	screen.Click(screen.PanelCenter(ui.backButton))
 	screen.Do(func() {
-		if ui.viewerKind != "" || len(ui.problemRows) != 3 || ui.rawButton.Parent() != ui.rightColumn {
+		if ui.viewerKind != "" || len(ui.problemRows) != 3 || ui.rawButton.Parent().Parent() != ui.logsPanel {
 			t.Error("return must restore the same dashboard and issue cards")
 		}
 	})
@@ -190,6 +226,66 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 		}
 	})
 	screen.Click(screen.PanelCenter(ui.backButton))
+	screen.Click(screen.PanelCenter(ui.toolButtons[0]))
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		screen.Do(func() { done = ui.viewerKind == "tool" && strings.Contains(ui.toolOutput.Text(), "mock utility find") })
+		if done {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !done {
+		t.Fatal("mock utility result did not appear in full-window viewer")
+	}
+	screen.Sync()
+	screen.Do(func() {
+		fieldHeight := ui.toolOutput.FrameRect().Height
+		viewHeight := ui.viewerScroll.ContentRect(false).Height
+		if fieldHeight < viewHeight-4 {
+			t.Errorf("utility output should fill the available height: field=%v viewer=%v", fieldHeight, viewHeight)
+		}
+	})
+	if name := os.Getenv("CODEX_MAINTAIN_TOOL_SCREENSHOT"); name != "" {
+		f, e := os.Create(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer f.Close()
+		if e = png.Encode(f, screen.Capture()); e != nil {
+			t.Fatal(e)
+		}
+	}
+	screen.Click(screen.PanelCenter(ui.backButton))
+	for i, u := range utilities {
+		if i == 0 {
+			continue
+		}
+		screen.Do(func() { ui.toolButtons[i].ClickCallback() })
+		done = false
+		deadline = time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			screen.Do(func() {
+				done = ui.viewerKind == "tool" && strings.Contains(ui.toolOutput.Text(), "mock utility "+u.id+" ")
+			})
+			if done {
+				break
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		if !done {
+			t.Fatalf("utility %s did not show its result", u.id)
+		}
+		if u.id == "all" {
+			screen.Sync()
+			screen.Do(func() {
+				if !strings.Contains(ui.toolOutput.Text(), "last output line") || ui.viewerScroll.Bar(false).MaxValue() <= 0 {
+					t.Error("long asynchronous tool output must remain complete and scrollable")
+				}
+			})
+		}
+		screen.Do(ui.closeViewer)
+	}
 	healthy.Store(true)
 	screen.Click(screen.PanelCenter(ui.diagnose))
 	done = false

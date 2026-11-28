@@ -710,3 +710,345 @@ curl.exe -sS -o NUL --max-time 20 --proxy http://127.0.0.1:实际端口 -w "HTTP
 
 
 
+	红框里的诊断摘要不该被截断，我会改成完整显示并按卡片宽度自动换行；同时重新梳理标题、问题名称、摘要和说明的字号与字重。测试继续使用模拟诊断数据，不触碰正在运行的 Codex。
+
+	已读取文件运行了命令
+
+	已找到原因：之前的代码人为把摘要截到 26 个字符、说明截到 20 个字符；普通文字还继承了偏粗的系统字体。我会移除这些截断，按实际可用宽度换行，并明确设置正文使用常规字重。
+
+	编辑了文件
+
+	上下文已自动压缩
+
+	编辑了文件读取文件运行了命令
+
+	已把问题摘要和说明改为完整换行，并调整标题、问题名称、正文和按钮的字号层级。现在正在用模拟诊断检查不同窗口宽度下的排版和日志查看，确认文字不会被裁掉。
+
+	已运行 $env:GOROOT='D:\GreenApps\go\1.27.4'; $env:GOPATH='D:\GreenApps\go\1.27.4\gopath'; $env:GOCACHE='E:\Workspaces\github\Ltre\Ltre.biz\extra\codex-maintain\build\.gocache'; $env:GOPROXY='off'; $env:CODEX_MAINTAIN_MOCK_SCREENSHOT='E:\Workspaces\github\Ltre\Ltre.biz\extra\codex-maintain\build\mock-screen.png'; & 'D:\GreenApps\go\1.27.4\bin\go.exe' test -count=1 ./...
+
+	已查看 1 张图像
+
+	编辑了文件运行了命令
+
+	已查看 1 张图像
+
+	你再检查下，我把build好的exe拿到别的没有装go环境的机器运行，能不能正常。
+	windows10~11
+
+	14:30
+
+	已运行 $env:GOROOT='D:\GreenApps\go\1.27.4'; $env:GOPATH='D:\GreenApps\go\1.27.4\gopath'; $env:GOCACHE='E:\Workspaces\github\Ltre\Ltre.biz\extra\codex-maintain\build\.gocache'; $env:GOPROXY='off'; & 'D:\GreenApps\go\1.27.4\bin\go.exe' build -ldflags='-H=windowsgui' -o build/codex-maintain.exe ./cmd/codex-maintain
+
+	我会继续检查构建产物的运行依赖，重点确认是否需要 Go、外部 DLL 或资源文件，以及 Windows 10、11 的兼容范围；不会在你的 Codex 上做实际操作。
+
+	运行了命令
+
+	检查结果：**这个构建好的 EXE 不需要目标电脑安装 Go，可以单独复制运行。**
+
+	我把它复制到一个只包含 EXE 的临时目录，将测试进程的 `PATH` 限制为 Windows 系统目录后启动；程序持续运行了 4 秒，没有提前退出。测试结束后只关闭了这个测试进程，没有操作正在运行的 Codex。
+
+	检查到的运行条件：
+
+	- 当前构建是 **Windows x64**，Windows 10、11 的 64 位 x86 电脑可以作为目标；32 位 Windows 不能运行这个版本。
+	- EXE 使用 `CGO_ENABLED=0` 构建，Go 代码和 Unison 使用的内嵌资源已打包进程序，无需另装 Go。
+	- 程序仍依赖 Windows 自带组件。执行诊断需要目标电脑有可用的 Codex 程序；代理检查和重启功能还会用到 Windows 自带的 `curl.exe`、`netstat.exe`、`tasklist.exe`、`reg.exe` 和 PowerShell。
+	- Unison 在 OpenGL 初始化失败时有 CPU 渲染回退机制。
+
+	**验证范围**：目前只在本机做了隔离启动检查和模拟诊断测试，还没有在另一台完全未安装 Go 的 Windows 10、11 电脑上逐一实测，所以不能保证所有系统版本、显卡驱动和精简版系统都能正常运行。
+
+	新版已构建：[codex-maintain.exe](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/build/codex-maintain.exe)。同时，诊断摘要和说明已改成完整换行，字号层级也已调整；模拟测试通过。未暂存、提交或推送代码。
+
+	已编辑 5 个文件+104-23查看变更撤销查看变更
+
+	extra/codex-maintain/cmd/codex-maintain/style.goextra/codex-maintain/cmd/codex-maintain/style.go+5-3
+
+	extra/codex-maintain/cmd/codex-maintain/wrapped_text.goextra/codex-maintain/cmd/codex-maintain/wrapped_text.go+72-7
+
+	extra/codex-maintain/cmd/codex-maintain/main.goextra/codex-maintain/cmd/codex-maintain/main.go+6-6
+
+	extra/codex-maintain/cmd/codex-maintain/problems.goextra/codex-maintain/cmd/codex-maintain/problems.go+9-4
+
+	extra/codex-maintain/cmd/codex-maintain/main_test.goextra/codex-maintain/cmd/codex-maintain/main_test.go+12-3
+
+
+
+
+问：
+
+
+
+	你根据这个文档提供的脚本，
+	做几个实用的按钮，放到UI布局的右列
+
+	右列再上下拆分，上占用70%高度，用于显示这个文档中的各个脚本按钮，下占用30%高度，用于显示 `日志与记录`  。
+
+	右列的上部分标题为 `实用工具` ，该区域内所有的脚本工具为一行一个小按钮，点击每个按钮则临时在应用窗口内全屏显示执行结果。
+
+	另外你把日志与记录区域的 `诊断完整日志`  和 `查看操作记录` 并排横向放置到一行，然后把"在窗口内查看完整内容"的文字删掉。
+
+
+
+答：
+
+
+
+	我会先逐项核对文档里的脚本及其作用，选择能安全执行并适合按钮化的工具；然后调整右列布局，让工具结果和日志都在应用窗口内查看。测试会使用模拟数据，避免影响正在运行的 Codex。
+
+	运行了命令
+
+	文档中的检查包括程序查找、不同形式的 doctor 诊断、代理连通性和系统代理设置；另有配置备份与启用代理的说明。我会把检查做成独立按钮，代理端口从当前系统设置和代理进程中发现；配置修改仍走已有的 WebSocket 修复流程，避免绕过健康检查。
+
+	编辑了文件运行了命令
+
+	已查看 1 张图像
+
+	右列已经拆成上下两区，工具区支持滚动，日志按钮已并排。模拟界面中长诊断内容仍完整换行；接下来我在检查各工具的结果页、窄窗口布局和配置备份行为。
+
+	编辑了文件运行了命令
+
+	另外你把extra\codex-maintain里所有不需要加入git提交的都列出来，写进gitignore
+
+	14:46
+
+	运行了命令
+
+	我也会检查项目内已有的忽略规则和实际生成物，只把构建产物、测试输出及本地临时文件加入该项目的 .gitignore；源码、资源、文档和现有问答记录会保留。
+
+	编辑了文件运行了命令
+
+	已完成右列调整，并构建了新版：[codex-maintain.exe](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/build/codex-maintain.exe)。
+
+	右列现在按 **70% / 30%** 分为“实用工具”和“日志与记录”。工具按钮逐行排列，列表可滚动；点击后在应用窗口内显示可滚动、可复制的结果。日志区的两个按钮已横向并排，说明文字已删除。
+
+	实用工具涵盖文档中的程序查找、展开完整诊断、JSON 报告、网络检查、临时启用系统代理检查、HTTP/SOCKS5 代理检查、系统代理设置查看及配置备份。代理检查会发现当前代理候选端口；PAC 规则不会自动解析。配置修改继续通过 WebSocket 修复流程执行，配置说明按钮不会直接修改文件。
+
+	项目的 [.gitignore](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/.gitignore) 已列入构建目录、可执行文件、测试与性能输出、日志和临时文件；源码、资源、测试和文档继续保留。
+
+	已通过模拟界面、工具结果页、不同窗口宽度布局及临时配置备份测试，没有对正在运行的 Codex 执行真实诊断或修改配置。未暂存、提交或推送。
+
+	已编辑 8 个文件+302-13查看变更撤销查看变更
+
+	cmd/codex-maintain/columns.gocmd/codex-maintain/columns.go+17-0
+
+	cmd/codex-maintain/main.gocmd/codex-maintain/main.go+24-8
+
+	cmd/codex-maintain/viewer.gocmd/codex-maintain/viewer.go+7-0
+
+	cmd/codex-maintain/tools.gocmd/codex-maintain/tools.go+168-0
+
+	cmd/codex-maintain/main_test.gocmd/codex-maintain/main_test.go+37-5
+
+	cmd/codex-maintain/tools_test.gocmd/codex-maintain/tools_test.go+26-0
+
+	.gitignore.gitignore+20-0
+
+	README.mdREADME.md+3-0
+
+
+
+
+问：
+
+
+
+	你确定 E:\Workspaces\github\Ltre\Ltre.biz\extra\codex-maintain\\.gitignore 里的 不写到 E:\Workspaces\github\Ltre\Ltre.biz\\.gitignore 也能有效？
+
+
+
+答：
+
+
+
+	确定，可以生效。Git 会读取仓库根目录以及对应文件所在目录、各级父目录中的 `.gitignore`。因此：
+
+	- `E:\Workspaces\github\Ltre\Ltre.biz\.gitignore` 的规则作用于整个仓库。
+	- [extra/codex-maintain/.gitignore](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/.gitignore) 的规则作用于 `codex-maintain` 目录及其子目录。
+
+	例如，其中的 `/build/` 是相对于 **`extra/codex-maintain` 目录**匹配的，能忽略 `extra/codex-maintain/build/`，不需要再写到仓库根目录。我已用 `git check-ignore -v` 验证过，构建出的 EXE 和模拟截图都命中了这条规则。
+
+	需要注意：`.gitignore` 只阻止**尚未被 Git 跟踪的文件**进入待提交列表；已经被跟踪的文件不会因添加忽略规则而自动取消跟踪。
+
+
+
+问：
+
+
+
+	你现在发布dist，要windows10\~11, mac版
+
+
+
+
+答：
+
+
+
+	我会先检查 Unison 和项目代码的跨平台支持、当前构建环境及现有依赖，再构建 Windows 和 macOS 发布包；会明确区分已实际验证的平台和只能交叉编译验证的平台。
+
+	运行了命令
+
+	项目目前把程序查找、系统代理和桌面端重启都写成了 Windows 专用逻辑；直接交叉编译并不能得到可用的 Mac 版。我正在补齐 macOS 的平台适配，尤其会让无法可靠识别代理或桌面端状态时停止自动修复。
+
+	已运行 Get-Content internal/workflow/repair.go; Get-Content tests/proxy_test.go; Get-Content internal/desktop/desktop_windows_test.go | Select-Object -First 70
+
+	是不是mac签名问题？
+
+	14:50
+
+	Mac 签名确实是发布时需要处理的一项：未签名、未经过 Apple 公证的应用，在其他 Mac 上可能被 Gatekeeper 拦截。不过目前还有更基础的问题——现有代码里的代理和进程处理只支持 Windows；我正在先补齐这部分，再分别说明构建、签名和实际验证状态。
+
+	编辑了文件
+
+	是不是可以在mac里隐私与安全里允许软件运行就OK了？
+
+	14:50
+
+	已搜索网页 ：mac open app unidentified developer privacy security open anyway malware notarization | support.apple.com ...
+
+	对，通常可以：先尝试打开一次被拦截的应用，再到“系统设置 → 隐私与安全性”点击“仍要打开”，按提示确认即可。这个选项针对该应用建立例外；受管理的 Mac 或其他限制下不一定可用。Apple 官方说明
+
+	我会按未签名测试包准备 Mac 版，并在包内写清首次打开方式；签名放行本身不能解决程序的平台兼容问题，我继续处理适配和构建。
+
+	要适配mac os 12 最低
+
+	14:50
+
+	收到，Mac 版目标最低设为 macOS 12。我会检查依赖是否要求更高的系统版本，并分别构建 Intel 和 Apple Silicon 版本；由于当前环境是 Windows，Mac 上的启动和交互仍需标明尚未实机验证。
+
+	运行了命令
+
+	发现一个关键兼容障碍：当前项目依赖 Go 1.27，而本机 Go 1.27 链接器默认的最低 macOS 版本是 13。单纯把应用声明改成 12 不等于兼容；我正在检查能否通过可用工具链和依赖版本可靠地支持 macOS 12。
+
+	编辑了文件运行了命令已搜索网页
+
+	已确认这不是只改签名就能解决：Go 官方明确说明 1.27 只支持 macOS 13 及以上，而当前 Unison 版本本身要求 Go 1.27.3。要满足 macOS 12，需要更换兼容的依赖组合并完成平台适配，不能仅修改最低版本标记。我会先完成可验证的 Windows 发布包，同时继续核实 Mac 可行路径。
+
+	操你妈！这块这么扁干什么，让你全屏就是为了尽量不用滚动！
+
+	14:53
+
+	运行了命令已搜索网页
+
+	确实是结果文本框没有跟着全屏区域拉伸，下面的空间被浪费了。我先修正结果页和日志页，让文本区域占满可用高度；内容超出时再滚动，然后重新构建发布包。
+
+	编辑了文件运行了命令
+
+	已查看 1 张图像
+
+	编辑了文件运行了命令
+
+	结果区现在会铺满窗口；我还查到异步诊断输出较长时滚动条可能不更新，已经一并修复，并用长、短两种模拟结果验证。Mac 方面已找到支持 Go 1.26 的旧版 Unison，但还要核对它与当前界面接口和 macOS 12 的兼容性。
+
+	运行了命令
+
+	已修正结果页：文本区域现在会占满窗口里的可用高度；内容超出时才滚动。长结果异步加载后，滚动条也会更新。已用模拟数据测试，并重新打包 Windows 版：
+
+	[下载 Windows 10/11 x64 发布包](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/dist/codex-maintain-windows-amd64.zip)
+
+	原来 `build` 目录里的 EXE 正被占用，无法覆盖；上面 `dist` 里的发布包已经包含修正后的版本，不需要关闭当前程序。
+
+	**macOS 12 版还没有完成。** 当前 Unison 版本要求 Go 1.27.3，而 [Go 官方说明](https://go.dev/doc/go1.26#darwin) Go 1.27 最低支持 macOS 13。查到的旧版 Unison 支持较低 Go 版本，但使用不同的图形依赖；还需要适配当前界面和 macOS 平台功能，并在 Mac 上验证，不能把它直接标为 macOS 12 可用版。签名问题可在首次打开时按 [Apple 的说明](https://support.apple.com/en-us/102445)在“隐私与安全性”中选择“仍要打开”，但这不能代替兼容性适配。
+
+	已编辑 6 个文件+89-62查看变更撤销查看变更
+
+	internal/childproc/hidden_darwin.gointernal/childproc/hidden_darwin.go+7-7
+
+	internal/proxy/platform_darwin.gointernal/proxy/platform_darwin.go+42-42
+
+	internal/proxy/platform_windows.gointernal/proxy/platform_windows.go+11-11
+
+	cmd/codex-maintain/main_test.gocmd/codex-maintain/main_test.go+27-1
+
+	cmd/codex-maintain/viewer.gocmd/codex-maintain/viewer.go+1-1
+
+	cmd/codex-maintain/tools.gocmd/codex-maintain/tools.go+1-0
+
+
+
+
+问：
+
+
+
+	右列上部分的实用工具你每个要检查都是否可用，不要又破坏性操作，还有要确保脚本能有效执行，像我执行网络检查，好多不能正常执行
+
+
+
+答：
+
+
+
+	我会逐个检查右侧工具的执行路径和错误处理，先用模拟命令覆盖成功、失败和超时场景，再对允许的只读网络检查做验证；配置备份只在临时目录测试，不会修改你的 Codex 配置或重启程序。
+
+	运行了命令
+
+	已确认你的两个代理端口本身都能访问：HTTP 和 SOCKS5 的 HTTPS 检查均返回 200。代码里发现一个实际缺陷：代理工具复用了“系统当前 HTTPS 路由”的筛选逻辑，可能漏掉单独配置的 SOCKS 端口；另外候选端口逐个等待会让检查看起来卡住。我正在分别修正并补齐逐按钮测试。
+
+	编辑了文件
+
+	为什么执行诊断时，蓝色按钮旁边有一个不完整的白色按钮，到底时什么按钮
+	是不是没用？没用就不要了！
+
+	14:58
+
+	红框里是“取消当前操作”按钮，有用：诊断或网络步骤卡住时可以请求取消。它被布局裁掉了，我会保留并修复为完整显示，同时测试执行中和取消后的状态。
+
+	你生成个应用图标
+
+	14:59
+
+	编辑了文件运行了命令
+
+	我会为工具制作一个适合 Windows 应用使用的图标，并把它纳入构建产物；同时继续完成刚才的工具逐项测试和取消按钮验证。
+
+	要高级的，然后实用到应用里
+
+	14:59
+
+	图标会采用现代、简洁的网络健康视觉，并实际嵌入 Windows EXE，让资源管理器和窗口使用它，不只是生成一张图片。先前发现的代理检查和取消按钮问题也会一起包含在新版中。
+
+	编辑了文件运行了命令
+
+	十个工具的参数、异常返回和临时备份已分别做隔离测试；取消按钮也已验证能完整显示并取消模拟任务。现在会用真实代理做一次只读联通性验证，并检查新图标是否进入最终 EXE。
+
+	编辑了文件运行了命令
+
+	已查看 1 张图像
+
+	运行了命令
+
+	已完成检查、修复并重新打包：[下载新版 Windows 发布包](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/dist/codex-maintain-windows-amd64.zip)。
+
+	- **右侧工具**：逐项检查了十个按钮的执行路径，用模拟命令验证诊断参数、失败输出、超时和取消；配置备份只在临时目录测试。修复了单独配置的 SOCKS 端口可能被漏检的问题，并限制候选端口的检查时间。实际只读代理测试中，你的 HTTP 和 SOCKS5 代理均通过 HTTPS 检查。
+	- **白色残缺按钮**：它是“取消当前操作”，有实际用途。已修复裁切，并验证按钮能取消模拟任务。
+	- **应用图标**：已生成蓝色网络健康图标，嵌入窗口和 EXE；从最终 EXE 提取图标检查通过。
+
+	测试没有启动或修改正在运行的 Codex。Doctor 按钮使用模拟程序验证了参数和输出，**尚未对真实 Codex 执行 Doctor 实测**。macOS 12 版仍未完成，当前发布包仅适用于 Windows x64。未暂存、提交或推送代码。
+
+	已编辑 11 个文件+189-10查看变更撤销查看变更
+
+	cmd/codex-maintain/tools.gocmd/codex-maintain/tools.go+26-8
+
+	internal/proxy/proxy.gointernal/proxy/proxy.go+26-1
+
+	tests/proxy_test.gotests/proxy_test.go+10-0
+
+	cmd/codex-maintain/main.gocmd/codex-maintain/main.go+5-0
+
+	cmd/codex-maintain/tools_test.gocmd/codex-maintain/tools_test.go+86-0
+
+	cmd/codex-maintain/main_test.gocmd/codex-maintain/main_test.go+15-0
+
+	assets/README.mdassets/README.md+1-1
+
+	assets/icon.goassets/icon.go+8-0
+
+	.gitignore.gitignore+1-0
+
+	cmd/codex-maintain/upack.ymlcmd/codex-maintain/upack.yml+5-0
+
+	README.mdREADME.md+6-0
+
+
+
+

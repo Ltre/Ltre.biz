@@ -101,6 +101,40 @@ func Candidates(s Settings) []Candidate {
 	return list
 }
 
+// DiagnosticCandidates lists explicitly configured endpoints of the requested
+// kind. Unlike Candidates, it does not claim they are the active HTTPS route.
+func DiagnosticCandidates(s Settings, protocol string) []Candidate {
+	if !s.Enabled || (protocol != "http" && protocol != "socks5h") {
+		return nil
+	}
+	var result []Candidate
+	seen := map[string]bool{}
+	for _, part := range strings.Split(s.Server, ";") {
+		key, addr, hasKey := strings.Cut(strings.TrimSpace(part), "=")
+		key = strings.ToLower(strings.TrimSpace(key))
+		if !hasKey {
+			addr = key
+			if protocol != "http" {
+				continue
+			}
+		} else if (protocol == "http" && key != "http" && key != "https") || (protocol == "socks5h" && key != "socks") {
+			continue
+		}
+		addr = strings.TrimSpace(addr)
+		addr = strings.TrimPrefix(addr, "http://")
+		addr = strings.TrimPrefix(addr, "socks5://")
+		if strings.ContainsAny(addr, "@/?#") {
+			continue
+		}
+		if _, _, err := net.SplitHostPort(addr); err != nil || seen[addr] {
+			continue
+		}
+		seen[addr] = true
+		result = append(result, Candidate{Protocol: protocol, Address: addr, Source: "Windows 系统代理配置（不一定是实际路由）"})
+	}
+	return result
+}
+
 // LocalCandidates reports loopback ports owned by known proxy processes. The
 // protocol is a candidate until an actual HTTPS probe succeeds.
 func LocalCandidates(ctx context.Context) ([]Candidate, error) {
@@ -179,10 +213,13 @@ func Test(ctx context.Context, c Candidate) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, 25*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "curl.exe", "--silent", "--show-error", "--output", "NUL", "--max-time", "20", "--proxy", c.Protocol+"://"+c.Address, "--write-out", "HTTP %{http_code}, total %{time_total}s", "https://chatgpt.com/")
+	cmd := exec.CommandContext(ctx, "curl.exe", "--silent", "--show-error", "--output", "NUL", "--max-time", "20", "--noproxy", "", "--proxy", c.Protocol+"://"+c.Address, "--write-out", "HTTP %{http_code}, total %{time_total}s", "https://chatgpt.com/")
 	childproc.Hide(cmd)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
+		if ctx.Err() != nil {
+			return string(out), fmt.Errorf("代理 HTTPS 检查超时或已取消：%w", ctx.Err())
+		}
 		return string(out), fmt.Errorf("代理 HTTPS 检查失败：%w", err)
 	}
 	s := strings.TrimSpace(string(out))

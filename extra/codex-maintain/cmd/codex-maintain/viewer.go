@@ -18,6 +18,9 @@ func (a *app) openViewer(kind string) {
 	if kind == "diagnostic" {
 		field = a.diagnosticLog
 		title = "完整诊断日志"
+	} else if kind == "tool" {
+		field = a.toolOutput
+		title = "实用工具执行结果"
 	} else if kind != "operations" {
 		return
 	}
@@ -36,7 +39,7 @@ func (a *app) openViewer(kind string) {
 	a.root.AddChild(makeLabel("可滚动查看和复制内容；返回后诊断状态会保留。", 13, mutedColor, false))
 	a.viewerScroll = unison.NewScrollPanel()
 	a.viewerScroll.BackgroundInk = cardColor
-	a.viewerScroll.SetContent(field, behavior.Follow, behavior.Unmodified)
+	a.viewerScroll.SetContent(field, behavior.Follow, behavior.Fill)
 	a.viewerScroll.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, VAlign: align.Fill, HGrab: true, VGrab: true, MinSize: geom.NewSize(0, 100)})
 	a.root.AddChild(a.viewerScroll)
 	a.root.MarkForLayoutAndRedraw()
@@ -44,6 +47,10 @@ func (a *app) openViewer(kind string) {
 func (a *app) closeViewer() {
 	if a.viewerKind == "" {
 		return
+	}
+	if a.viewerKind == "tool" && a.toolCancel != nil {
+		a.toolCancel()
+		a.toolCancel = nil
 	}
 	a.root.RemoveAllChildren()
 	for _, child := range a.savedDashboard {
