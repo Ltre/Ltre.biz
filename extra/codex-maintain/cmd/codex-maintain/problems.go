@@ -31,10 +31,12 @@ func readableLogField(f *unison.Field) {
 }
 
 type problemRow struct {
-	check   doctor.Check
-	card    *unison.Panel
-	details *unison.Button
-	repair  *unison.Button
+	check    doctor.Check
+	card     *unison.Panel
+	summary  *wrappedText
+	guidance *wrappedText
+	details  *unison.Button
+	repair   *unison.Button
 }
 
 func formatDiagnosticLog(r doctor.Report) string {
@@ -177,11 +179,14 @@ func (a *app) renderProblems(report doctor.Report) {
 		if strings.EqualFold(c.Status, "fail") || strings.EqualFold(c.Status, "error") {
 			statusInk = failureColor
 		}
-		title := makeLabel(statusName(c.Status)+"  ·  "+problemName(c), 15, statusInk, true)
+		title := newWrappedText(statusName(c.Status)+"  ·  "+problemName(c), 13, statusInk, true)
+		title.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 		info.AddChild(title)
-		summary := makeLabel(shorten(c.Summary, 26), 13, textColor, false)
+		summary := newWrappedText(c.Summary, 12, textColor, false)
+		summary.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 		info.AddChild(summary)
-		guidance := makeLabel(shorten(doctor.Guidance(c), 20), 12, mutedColor, false)
+		guidance := newWrappedText(doctor.Guidance(c), 11, mutedColor, false)
+		guidance.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 		info.AddChild(guidance)
 		actions := unison.NewPanel()
 		actions.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 8})
@@ -191,7 +196,7 @@ func (a *app) renderProblems(report doctor.Report) {
 		detail.SetTitle("查看详情")
 		detail.ClickCallback = func() { showTextWindow(problemName(c)+" · 详情", detailsText(c)) }
 		actions.AddChild(detail)
-		row := problemRow{check: c, card: card, details: detail}
+		row := problemRow{check: c, card: card, summary: summary, guidance: guidance, details: detail}
 		if actionableWebSocket(c) {
 			repair := unison.NewButton()
 			styleButton(repair, true)

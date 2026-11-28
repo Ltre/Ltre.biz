@@ -69,12 +69,12 @@ func newApp() (*app, error) {
 	header.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 5})
 	a.root.AddChild(header)
 	header.AddChild(makeLabel("CODEX MAINTAIN  /  健康检查", 11, accentColor, true))
-	header.AddChild(makeLabel("Codex 诊断中心", 23, textColor, true))
-	header.AddChild(makeLabel("检查连接与运行状态，逐项查看问题并安全修复。", 13, mutedColor, false))
+	header.AddChild(makeLabel("Codex 诊断中心", 21, textColor, true))
+	header.AddChild(makeLabel("检查连接与运行状态，逐项查看问题并安全修复。", 12, mutedColor, false))
 	hint := makeLabel("CODEX 程序路径", 11, mutedColor, true)
 	a.root.AddChild(hint)
 	a.path = unison.NewField()
-	a.path.Font = font(13, false)
+	a.path.Font = font(12, false)
 	a.path.EditableInk = cardColor
 	a.path.OnEditableInk = textColor
 	a.path.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
@@ -110,7 +110,7 @@ func newApp() (*app, error) {
 			a.add("已请求取消，正在等待当前步骤结束……")
 		}
 	}
-	a.status = makeLabel("", 13, mutedColor, false)
+	a.status = makeLabel("", 12, mutedColor, false)
 	a.status.SetTitle("尚未诊断：请选择 Codex 程序并执行诊断")
 	a.root.AddChild(a.status)
 	a.output = unison.NewMultiLineField()
@@ -127,7 +127,7 @@ func newApp() (*app, error) {
 	a.leftColumn = unison.NewPanel()
 	a.leftColumn.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 10})
 	a.resultArea.AddChild(a.leftColumn)
-	a.leftColumn.AddChild(makeLabel("诊断结果  ·  最近一次完整检查", 15, textColor, true))
+	a.leftColumn.AddChild(makeLabel("诊断结果  ·  最近一次完整检查", 14, textColor, true))
 	a.problemPanel = unison.NewPanel()
 	a.problemPanel.SetLayout(&unison.FlexLayout{Columns: 1, VSpacing: 10})
 	placeholder := unison.NewLabel()
@@ -145,7 +145,7 @@ func newApp() (*app, error) {
 	a.rightColumn.SetBorder(unison.NewCompoundBorder(unison.NewLineBorder(borderColor, geom.NewUniformSize(11), geom.NewUniformInsets(1), false), unison.NewEmptyBorder(geom.NewUniformInsets(16))))
 	paintSurface(a.rightColumn, cardColor, 11)
 	a.resultArea.AddChild(a.rightColumn)
-	a.rightColumn.AddChild(makeLabel("日志与记录", 15, textColor, true))
+	a.rightColumn.AddChild(makeLabel("日志与记录", 14, textColor, true))
 	a.rightColumn.AddChild(makeLabel("在窗口内查看完整内容", 12, mutedColor, false))
 	a.rawButton = unison.NewButton()
 	styleButton(a.rawButton, false)

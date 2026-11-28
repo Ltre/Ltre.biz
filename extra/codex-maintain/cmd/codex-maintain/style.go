@@ -24,6 +24,8 @@ func font(size float32, bold bool) unison.Font {
 	d.Size = size
 	if bold {
 		d.Weight = weight.SemiBold
+	} else {
+		d.Weight = weight.Regular
 	}
 	return d.Font()
 }
@@ -46,9 +48,9 @@ func paintSurface(p *unison.Panel, color unison.Color, radius float32) {
 	}
 }
 func styleButton(b *unison.Button, primary bool) {
-	b.Font = font(13, true)
-	b.HMargin = 15
-	b.VMargin = 8
+	b.Font = font(12, true)
+	b.HMargin = 12
+	b.VMargin = 7
 	b.CornerRadius = geom.NewUniformSize(8)
 	if primary {
 		b.BackgroundInk = accentColor

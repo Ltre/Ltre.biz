@@ -26,9 +26,9 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 			return doctor.Report{SchemaVersion: 1, OverallStatus: "ok", Checks: []doctor.Check{{ID: "network.websocket_reachability", Status: "ok"}}, Raw: `{"healthy":true}`}, nil
 		}
 		return doctor.Report{SchemaVersion: 1, OverallStatus: "warning", CodexVersion: "mock", Checks: []doctor.Check{
-			{ID: "network.websocket_reachability", Status: "warning", Summary: "handshake timed out", Details: []string{"timeout: 15000 ms"}},
-			{ID: "config.mcp", Status: "warning", Summary: "missing variables"},
-			{ID: "state.threads", Status: "fail", Summary: "index mismatch"},
+			{ID: "network.websocket_reachability", Status: "warning", Summary: "WebSocket handshake timed out while connecting to the configured provider endpoint", Details: []string{"timeout: 15000 ms"}},
+			{ID: "config.mcp", Status: "warning", Summary: "MCP configuration has optional missing environment variables that require attention"},
+			{ID: "state.threads", Status: "fail", Summary: "会话文件与状态数据库之间的索引记录不一致，请查看完整诊断结果确认具体原因"},
 		}, Raw: "{\n" + strings.Repeat("mock report line\n", 100) + "last report line\n}", Stderr: "mock stderr line"}, nil
 	}
 	t.Cleanup(func() { discoverCandidates, discoverActive, runDoctorReport = oldDiscover, oldActive, oldDoctor })
@@ -82,6 +82,15 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 				cardRect := row.card.RectToRoot(row.card.ContentRect(true))
 				if cardRect.Right() > leftRect.Right()+1 || cardRect.Right() > rightRect.X {
 					t.Errorf("problem card overlaps right column at width %v", width)
+				}
+				for _, field := range []*wrappedText{row.summary, row.guidance} {
+					var reconstructed strings.Builder
+					for _, line := range field.lines(field.ContentRect(false).Width) {
+						reconstructed.WriteString(string(line.Runes()))
+					}
+					if reconstructed.String() != field.value {
+						t.Errorf("wrapped text changed at width %v: got %q, want %q", width, reconstructed.String(), field.value)
+					}
 				}
 			}
 			if ui.rawButton.Parent() != ui.rightColumn || ui.logButton.Parent() != ui.rightColumn {
