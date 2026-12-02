@@ -21,6 +21,8 @@ type app struct {
 	window           *unison.Window
 	root             *unison.Panel
 	path             *unison.Field
+	workDir          *unison.Field
+	diagnosisDir     string
 	candidates       *unison.PopupMenu[string]
 	output           *unison.Field
 	status           *unison.Label
@@ -38,6 +40,8 @@ type app struct {
 	rawButton        *unison.Button
 	logButton        *unison.Button
 	diagnosticLog    *unison.Field
+	rawDiagnosticLog *unison.Field
+	diagnosticToggle *unison.Button
 	viewerKind       string
 	viewerScroll     *unison.ScrollPanel
 	backButton       *unison.Button
@@ -89,6 +93,33 @@ func newApp() (*app, error) {
 	a.path.OnEditableInk = textColor
 	a.path.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
 	a.root.AddChild(a.path)
+	a.root.AddChild(makeLabel("诊断工作目录（默认用户目录；检查项目时请选择项目目录）", 11, mutedColor, true))
+	dirRow := unison.NewPanel()
+	dirRow.SetLayout(&unison.FlexLayout{Columns: 2, HSpacing: 8})
+	dirRow.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
+	a.root.AddChild(dirRow)
+	a.workDir = unison.NewField()
+	a.workDir.Font = font(12, false)
+	a.workDir.EditableInk = cardColor
+	a.workDir.OnEditableInk = textColor
+	a.workDir.SetLayoutData(&unison.FlexLayoutData{HAlign: align.Fill, HGrab: true})
+	if dir, e := doctor.WorkingDirectory(context.Background()); e == nil {
+		a.workDir.SetText(dir)
+	}
+	dirRow.AddChild(a.workDir)
+	browse := unison.NewButton()
+	styleButton(browse, false)
+	browse.SetTitle("选择目录")
+	browse.ClickCallback = func() {
+		dialog := unison.NewOpenDialog()
+		dialog.SetCanChooseFiles(false)
+		dialog.SetCanChooseDirectories(true)
+		dialog.SetInitialDirectory(a.workDir.Text())
+		if dialog.RunModal() {
+			a.workDir.SetText(dialog.Path())
+		}
+	}
+	dirRow.AddChild(browse)
 	a.candidates = unison.NewPopupMenu[string]()
 	a.candidates.Font = font(13, false)
 	a.candidates.BackgroundInk = cardColor
@@ -182,11 +213,9 @@ func newApp() (*app, error) {
 	a.logButton.ClickCallback = func() { a.openViewer("operations") }
 	logRow.AddChild(a.logButton)
 	a.diagnosticLog = unison.NewMultiLineField()
-	a.diagnosticLog.Font = font(13, false)
-	a.diagnosticLog.EditableInk = cardColor
-	a.diagnosticLog.OnEditableInk = textColor
-	a.diagnosticLog.SetWrap(true)
-	readableLogField(a.diagnosticLog)
+	styleDiagnosticField(a.diagnosticLog)
+	a.rawDiagnosticLog = unison.NewMultiLineField()
+	styleDiagnosticField(a.rawDiagnosticLog)
 	root, err := doctor.DefaultRoot()
 	if err == nil {
 		candidates, e := discoverCandidates(root)
@@ -280,11 +309,20 @@ func (a *app) runDoctor() {
 		unison.ErrorDialogWithMessage("请选择程序", "请输入 Codex 桌面端的 codex.exe 路径。")
 		return
 	}
+	dir, err := doctor.WorkingDirectory(doctor.WithWorkingDirectory(context.Background(), strings.TrimSpace(a.workDir.Text())))
+	if err != nil {
+		unison.ErrorDialogWithMessage("诊断目录无效", err.Error())
+		return
+	}
+	a.diagnosisDir = dir
+	a.workDir.SetText(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx = doctor.WithWorkingDirectory(ctx, dir)
 	a.cancel = cancel
 	a.setBusy(true)
 	a.rawButton.SetEnabled(false)
 	a.diagnosticLog.SetText("诊断进行中……")
+	a.rawDiagnosticLog.SetText("诊断进行中……")
 	a.problemPanel.RemoveAllChildren()
 	a.problemRows = nil
 	a.problemPanel.MarkForLayoutAndRedraw()
@@ -294,11 +332,16 @@ func (a *app) runDoctor() {
 		r, err := runDoctorReport(ctx, a.exe, false, false)
 		unison.InvokeTask(func() {
 			a.setBusy(false)
-			logText := formatDiagnosticLog(r)
+			logText := fmt.Sprintf("诊断工作目录：%s\n\n%s", dir, formatDiagnosticLog(r))
 			if err != nil {
 				logText += "\n诊断未完成：" + err.Error() + "\n"
 			}
-			a.diagnosticLog.SetText(logText)
+			a.rawDiagnosticLog.SetText(logText)
+			if err != nil {
+				a.diagnosticLog.SetText(logText)
+			} else {
+				a.diagnosticLog.SetText(fmt.Sprintf("诊断工作目录: %s\n\n%s", dir, formatPrettyReport(r)))
+			}
 			a.rawButton.SetEnabled(err != nil || r.Raw != "" || r.Stderr != "" || r.ExitError != "")
 			if err != nil {
 				a.setLog("诊断未完成：" + err.Error())
@@ -346,6 +389,10 @@ func (a *app) fix(checkID string) {
 		unison.ErrorDialogWithMessage("程序路径已改变", "请先重新执行诊断。")
 		return
 	}
+	if strings.TrimSpace(a.workDir.Text()) != a.diagnosisDir {
+		unison.ErrorDialogWithMessage("诊断目录已改变", "请先重新执行诊断。")
+		return
+	}
 	valid := false
 	for _, c := range a.report.Checks {
 		if c.ID == checkID && actionableWebSocket(c) {
@@ -357,6 +404,7 @@ func (a *app) fix(checkID string) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx = doctor.WithWorkingDirectory(ctx, a.diagnosisDir)
 	a.cancel = cancel
 	a.setBusy(true)
 	a.setLog("正在读取系统代理并测试网络；配置尚未修改……")
@@ -435,7 +483,13 @@ func (a *app) verifyAfter() {
 	if a.busy {
 		return
 	}
+	dir, err := doctor.WorkingDirectory(doctor.WithWorkingDirectory(context.Background(), strings.TrimSpace(a.workDir.Text())))
+	if err != nil {
+		unison.ErrorDialogWithMessage("诊断目录无效", err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx = doctor.WithWorkingDirectory(ctx, dir)
 	a.cancel = cancel
 	a.setBusy(true)
 	a.setLog("正在检查代理和重启后的网络配置……")

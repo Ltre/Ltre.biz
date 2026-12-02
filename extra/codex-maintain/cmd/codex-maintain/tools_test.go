@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"ltre.biz/codex-maintain/internal/doctor"
 	"ltre.biz/codex-maintain/internal/proxy"
 )
 
@@ -97,6 +98,10 @@ func TestUtilitySubprocess(t *testing.T) {
 	case "output":
 		fmt.Print("simulated child output")
 		os.Exit(0)
+	case "cwd":
+		cwd, _ := os.Getwd()
+		fmt.Print(cwd)
+		os.Exit(0)
 	case "wait":
 		time.Sleep(5 * time.Second)
 		os.Exit(0)
@@ -112,6 +117,12 @@ func TestUtilityCommandStartsAndCancelsIsolatedSubprocess(t *testing.T) {
 	out, err := runUtilityCommand(context.Background(), exe, "-test.run=^TestUtilitySubprocess$")
 	if err != nil || !strings.Contains(out, "simulated child output") {
 		t.Fatalf("subprocess: %s %v", out, err)
+	}
+	t.Setenv("CODEX_MAINTAIN_TEST_HELPER", "cwd")
+	wantDir := t.TempDir()
+	out, err = runUtilityCommand(doctor.WithWorkingDirectory(context.Background(), wantDir), exe, "-test.run=^TestUtilitySubprocess$")
+	if err != nil || !strings.EqualFold(filepath.Clean(out), filepath.Clean(wantDir)) {
+		t.Fatalf("utility cwd: got %q, want %q: %v", out, wantDir, err)
 	}
 	t.Setenv("CODEX_MAINTAIN_TEST_HELPER", "wait")
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)

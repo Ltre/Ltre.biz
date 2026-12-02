@@ -42,7 +42,12 @@ var utilityProbe = proxy.Test
 var utilityCommand = runUtilityCommand
 
 func runUtilityCommand(ctx context.Context, exe string, args ...string) (string, error) {
+	dir, err := doctor.WorkingDirectory(ctx)
+	if err != nil {
+		return "", err
+	}
 	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd.Dir = dir
 	childproc.Hide(cmd)
 	out, err := cmd.CombinedOutput()
 	if ctx.Err() != nil {
@@ -98,6 +103,7 @@ func (a *app) openUtility(u utility) {
 	a.toolGeneration++
 	generation := a.toolGeneration
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx = doctor.WithWorkingDirectory(ctx, strings.TrimSpace(a.workDir.Text()))
 	a.toolCancel = cancel
 	exe := strings.TrimSpace(a.path.Text())
 	go func() {
@@ -141,6 +147,10 @@ func runUtility(ctx context.Context, id, exe string) (string, error) {
 		if exe == "" {
 			return "", errors.New("请先在主界面选择 Codex 程序路径。")
 		}
+		dir, err := doctor.WorkingDirectory(ctx)
+		if err != nil {
+			return "", err
+		}
 		args := []string{"doctor"}
 		switch id {
 		case "all":
@@ -153,7 +163,7 @@ func runUtility(ctx context.Context, id, exe string) (string, error) {
 			args = append(args, "--network-only", "-c", "features.respect_system_proxy=true")
 		}
 		out, err := utilityCommand(ctx, exe, args...)
-		result := fmt.Sprintf("程序：%s\n参数：%s\n\n%s", exe, strings.Join(args, " "), out)
+		result := fmt.Sprintf("程序：%s\n诊断工作目录：%s\n参数：%s\n\n%s", exe, dir, strings.Join(args, " "), out)
 		if id == "override" {
 			result = "仅对本次诊断临时启用系统代理，不修改配置。\n\n" + result
 		}

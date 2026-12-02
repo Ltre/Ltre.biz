@@ -29,12 +29,16 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 	discoverCandidates = func(string) ([]doctor.Candidate, error) { return []doctor.Candidate{{Path: `C:\mock\codex.exe`}}, nil }
 	discoverActive = func() ([]string, error) { return nil, nil }
 	var healthy atomic.Bool
-	runDoctorReport = func(context.Context, string, bool, bool) (doctor.Report, error) {
+	var usedDir atomic.Value
+	runDoctorReport = func(ctx context.Context, _ string, _ bool, _ bool) (doctor.Report, error) {
+		if dir, err := doctor.WorkingDirectory(ctx); err == nil {
+			usedDir.Store(dir)
+		}
 		if healthy.Load() {
 			return doctor.Report{SchemaVersion: 1, OverallStatus: "ok", Checks: []doctor.Check{{ID: "network.websocket_reachability", Status: "ok"}}, Raw: `{"healthy":true}`}, nil
 		}
 		return doctor.Report{SchemaVersion: 1, OverallStatus: "warning", CodexVersion: "mock", Checks: []doctor.Check{
-			{ID: "network.websocket_reachability", Status: "warning", Summary: "WebSocket handshake timed out while connecting to the configured provider endpoint", Details: []string{"timeout: 15000 ms"}},
+			{ID: "network.websocket_reachability", Category: "Connectivity", Status: "warning", Summary: "WebSocket handshake timed out while connecting to the configured provider endpoint", Details: append([]string{"timeout: 15000 ms", `config: C:\mock\config.toml`}, strings.Split(strings.Repeat("mock report line\n", 100)+"last report line", "\n")...)},
 			{ID: "config.mcp", Status: "warning", Summary: "MCP configuration has optional missing environment variables that require attention"},
 			{ID: "state.threads", Status: "fail", Summary: "会话文件与状态数据库之间的索引记录不一致，请查看完整诊断结果确认具体原因"},
 		}, Raw: "{\n" + strings.Repeat("mock report line\n", 100) + "last report line\n}", Stderr: "mock stderr line"}, nil
@@ -73,6 +77,8 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 		t.Fatal("cancel button did not cancel the active operation")
 	}
 	screen.Do(func() { ui.setBusy(false) })
+	selectedDir := t.TempDir()
+	screen.Do(func() { ui.workDir.SetText(selectedDir) })
 	screen.Click(screen.PanelCenter(ui.diagnose))
 	deadline := time.Now().Add(3 * time.Second)
 	var done bool
@@ -85,6 +91,9 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 	}
 	if !done {
 		t.Fatal("mocked report did not produce three separate cards")
+	}
+	if got, _ := usedDir.Load().(string); !strings.EqualFold(got, selectedDir) {
+		t.Fatalf("doctor used scope %q, want %q", got, selectedDir)
 	}
 	for _, width := range []float32{600, 680, 760, 900} {
 		screen.Do(func() { ui.window.SetContentRect(geom.NewRect(50, 50, width, 700)) })
@@ -176,8 +185,8 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 		if ui.viewerScroll != nil {
 			maxScroll = ui.viewerScroll.Bar(false).MaxValue()
 		}
-		if !strings.Contains(ui.diagnosticLog.Text(), "last report line") || !strings.Contains(ui.diagnosticLog.Text(), "mock stderr line") {
-			t.Error("full stdout and stderr should be retained")
+		if !strings.Contains(ui.diagnosticLog.Text(), selectedDir) || !strings.Contains(ui.diagnosticLog.Text(), "last report line") || !strings.Contains(ui.diagnosticLog.Text(), "mock stderr line") || !strings.Contains(ui.rawDiagnosticLog.Text(), "last report line") {
+			t.Error("formatted details and raw stdout/stderr should be retained")
 		}
 	})
 	if !logVisible {
@@ -185,6 +194,16 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 	}
 	if maxScroll <= 0 {
 		t.Fatal("expanded diagnostic log must be scrollable")
+	}
+	if name := os.Getenv("CODEX_MAINTAIN_CONSOLE_INITIAL_SCREENSHOT"); name != "" {
+		f, e := os.Create(name)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer f.Close()
+		if e = png.Encode(f, screen.Capture()); e != nil {
+			t.Fatal(e)
+		}
 	}
 	var originalLog string
 	screen.Do(func() { originalLog = ui.diagnosticLog.Text() })
@@ -195,6 +214,11 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 		if ui.diagnosticLog.Text() != originalLog {
 			t.Error("diagnostic log must remain read-only")
 		}
+		ui.diagnosticLog.SelectAll()
+		if ui.diagnosticLog.SelectedText() != originalLog {
+			t.Error("formatted diagnostic report must remain selectable and copyable")
+		}
+		ui.diagnosticLog.SetSelectionToStart()
 	})
 	if name := os.Getenv("CODEX_MAINTAIN_EXPANDED_SCREENSHOT"); name != "" {
 		f, e := os.Create(name)
@@ -206,6 +230,18 @@ func TestMockDiagnosisShowsSeparateProblemCards(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
+	screen.Click(screen.PanelCenter(ui.diagnosticToggle))
+	screen.Do(func() {
+		if ui.viewerScroll.Content() != ui.rawDiagnosticLog || !strings.Contains(ui.rawDiagnosticLog.Text(), "mock stderr line") {
+			t.Error("raw report toggle must preserve original output")
+		}
+	})
+	screen.Click(screen.PanelCenter(ui.diagnosticToggle))
+	screen.Do(func() {
+		if ui.viewerScroll.Content() != ui.diagnosticLog {
+			t.Error("formatted report toggle did not return")
+		}
+	})
 	screen.Wheel(screen.PanelCenter(ui.viewerScroll), geom.NewPoint(0, -3), mod.None)
 	var scrolled float32
 	screen.Do(func() { scrolled = ui.viewerScroll.Bar(false).Value() })

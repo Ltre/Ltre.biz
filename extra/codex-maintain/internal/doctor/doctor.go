@@ -49,6 +49,37 @@ type Candidate struct {
 	Modified time.Time
 }
 
+type workDirKey struct{}
+
+// WithWorkingDirectory sets the explicit scope for a diagnostic invocation.
+func WithWorkingDirectory(ctx context.Context, dir string) context.Context {
+	return context.WithValue(ctx, workDirKey{}, dir)
+}
+
+// WorkingDirectory never depends on the executable location or inherited cwd.
+func WorkingDirectory(ctx context.Context) (string, error) {
+	dir, explicitlySet := ctx.Value(workDirKey{}).(string)
+	if !explicitlySet {
+		var err error
+		dir, err = os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("无法确定默认诊断目录：%w", err)
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		return "", errors.New("诊断工作目录必须是绝对路径")
+	}
+	dir = filepath.Clean(dir)
+	info, err := os.Stat(dir)
+	if err != nil {
+		return "", fmt.Errorf("诊断工作目录不可访问：%w", err)
+	}
+	if !info.IsDir() {
+		return "", errors.New("诊断工作目录不是文件夹")
+	}
+	return dir, nil
+}
+
 func Discover(root string) ([]Candidate, error) {
 	var candidates []Candidate
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
@@ -218,7 +249,14 @@ func Guidance(c Check) string {
 		return "请查看诊断原文及建议；未知状态不能视为检查通过。"
 	}
 }
+
+var commandContext = exec.CommandContext
+
 func Run(ctx context.Context, exe string, networkOnly, override bool) (Report, error) {
+	dir, err := WorkingDirectory(ctx)
+	if err != nil {
+		return Report{}, err
+	}
 	args := []string{"doctor", "--json"}
 	if networkOnly {
 		args = append(args, "--network-only")
@@ -226,13 +264,14 @@ func Run(ctx context.Context, exe string, networkOnly, override bool) (Report, e
 	if override {
 		args = append(args, "-c", "features.respect_system_proxy=true")
 	}
-	cmd := exec.CommandContext(ctx, exe, args...)
+	cmd := commandContext(ctx, exe, args...)
+	cmd.Dir = dir
 	childproc.Hide(cmd)
 	cmd.Stdin = nil
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	err := cmd.Run()
+	err = cmd.Run()
 	if ctx.Err() != nil {
 		return Report{Raw: stdout.String(), Stderr: stderr.String()}, fmt.Errorf("诊断超时或已取消：%w", ctx.Err())
 	}

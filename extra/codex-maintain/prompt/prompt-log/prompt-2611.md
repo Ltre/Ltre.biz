@@ -1052,3 +1052,57 @@ curl.exe -sS -o NUL --max-time 20 --proxy http://127.0.0.1:实际端口 -w "HTTP
 
 
 
+问 (15:06)：
+
+
+
+	为什么你构建的dist很大？
+	我能不能直接把build里的exe拿去别人没有go环境的电脑执行？
+	
+	
+
+
+
+	build目录这么多个EXE，到底哪个有用
+
+	星期六15:24
+
+	用时 13s
+
+	用 [build/codex-maintain.exe](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/build/codex-maintain.exe)。这是当前最新版，与 dist 发布包里的 EXE 哈希一致。
+
+	其他三个是我构建和测试时留下的：
+	- codex-maintain-new.exe：与当前最新版完全相同的临时副本。
+	- codex-maintain-compact-new.exe：较早的精简构建版本。
+	- codex-maintain-size-test.exe：之前用来对比体积的测试版本。
+	这三个都不是日常使用所必需的。是我没有及时整理，造成了混乱；我没有删除这些文件。
+
+		  
+	星期六15:24
+
+	你dist和build里的两个exe诊断结果怎么不一样？
+	图1是dist
+	图2是build
+
+	怎么回事？还有怎么dist里要一个文件夹一个压缩包？你妈的做事怎么这么操蛋！
+
+	星期六15:27
+
+	用时 4m 21s
+
+	这是我的疏漏：两次少的仍是 Git 工作树警告，而工具此前没有明确固定和展示 Doctor 的工作目录。我会核对两个 EXE 和启动路径，修正诊断目录的处理，让检查范围明确且可调整；同时整理 dist，避免重复放置同一份发布文件。
+
+	这他妈的让我感觉build和dist是两个东西。看build里的程序大小还跟dist的不一样！
+
+	星期六15:28
+
+	这次的混乱是我造成的：此前工具没有明确指定 Doctor 的工作目录，而 ZIP、解压后的 EXE 和 build 里的 EXE 又同时存在，容易让人无法判断检查范围和版本。
+
+	我已修正并重新打包：
+	- 界面新增 “诊断工作目录”。默认是用户目录；要检查 Ltre.biz 等项目的 Git 工作树，选择对应项目目录。
+	- 主诊断和右侧的 Doctor 工具都使用所选目录，完整日志也会记录该目录。模拟测试验证了从不同启动目录运行时，传给 Doctor 的诊断目录一致。
+	- dist 现在只保留一个 [Windows ZIP 发布包](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/dist/codex-maintain-windows-amd64.zip)；`build` 里只保留一个 [codex-maintain.exe](E:/Workspaces/github/Ltre/Ltre.biz/extra/codex-maintain/build/codex-maintain.exe)。
+	ZIP 看起来比 EXE 小是因为压缩。 我已核对 ZIP 内的 EXE 与 build 里的 EXE，SHA-256 完全一致。之前解压到其他位置的旧副本不会自动更新。
+
+	两张截图中少掉的是 git.worktree.dev_drive 警告。工作目录不同可能导致它出现或不出现，但没有那两次原始日志，我不能断言这是唯一原因。新版默认检查用户目录；如果要检查项目的 Dev Drive 状态，需要选项目目录。测试使用了模拟 Doctor，没有操作正在运行的 Codex。
+
