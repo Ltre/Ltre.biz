@@ -1,0 +1,22 @@
+# 构建产物、测试截图及本地 Go 缓存
+/build/
+/dist/
+*.exe
+*.test
+*.test.exe
+*.syso
+
+# 测试覆盖率、性能分析和临时输出
+coverage.out
+coverage-*.out
+*.prof
+*.pprof
+*.log
+*.tmp
+
+# 本机编辑器和系统产生的临时文件
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
