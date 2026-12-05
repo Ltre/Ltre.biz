@@ -1,11 +1,72 @@
 const md=window.markdownit({html:false,linkify:true,breaks:true});
 function nearBottom(){return window.innerHeight+window.scrollY>=document.body.scrollHeight-200}
 const emptyLive=()=>({active:null,queued:0});
+const maxUploadBytes=10*1024*1024;
+const uploadSizeMessage='单个附件不能超过 10 MB。';
+const uploadStallMs=15000;
+const attachmentResourceId=/^[a-f0-9]{32}$/;
+
+const AttachmentImage={
+  props:{attachment:{type:Object,required:true},original:{type:String,default:''}},
+  emits:['preview'],
+  data:()=>({fetchedUrl:'',loadError:false,observer:null,controller:null}),
+  computed:{
+    imageSrc(){return this.original||this.fetchedUrl}
+  },
+  mounted(){
+    if(this.original)return;
+    this.observer=new IntersectionObserver(entries=>{
+      if(!entries.some(entry=>entry.isIntersecting))return;
+      this.observer.disconnect();
+      void this.load();
+    },{rootMargin:'200px'});
+    this.observer.observe(this.$el);
+  },
+  beforeUnmount(){
+    this.observer?.disconnect();
+    this.controller?.abort();
+    if(this.fetchedUrl)URL.revokeObjectURL(this.fetchedUrl);
+  },
+  methods:{
+    async load(){
+      if(this.imageSrc||this.controller||!attachmentResourceId.test(this.attachment.resourceId))return;
+      this.loadError=false;
+      const controller=new AbortController();
+      this.controller=controller;
+      try{
+        const response=await fetch('/api/resources/'+this.attachment.resourceId,{signal:controller.signal});
+        if(!response.ok)throw Error('图片暂不可用');
+        const blob=await response.blob();
+        if(!['image/png','image/jpeg'].includes(blob.type))throw Error('图片格式无效');
+        if(!controller.signal.aborted&&!this.original)this.fetchedUrl=URL.createObjectURL(blob);
+      }catch{
+        if(!controller.signal.aborted)this.loadError=true;
+      }finally{this.controller=null}
+    }
+  },
+  template:`<div class="message-attachment">
+    <button v-if="imageSrc" type="button" class="image-link" @click="$emit('preview',imageSrc,attachment.name)" :aria-label="'预览 '+attachment.name">
+      <img :src="imageSrc" :alt="attachment.name" loading="lazy">
+    </button>
+    <button v-else-if="loadError" type="button" class="outline" @click="load">图片未加载，重试</button>
+    <span v-else class="attachment-loading">{{attachment.name}}</span>
+  </div>`
+};
+
+function clipboardFile(file){
+  const extension=file.type==='image/png'?'.png':file.type==='image/jpeg'?'.jpg':'';
+  const name=extension?(file.name.replace(/\.[^./\\]+$/,'')||'粘贴图片')+extension:(file.name||'粘贴附件');
+  return name===file.name?file:new File([file],name,{type:file.type});
+}
+function newUploadKey(){
+  return Array.from(crypto.getRandomValues(new Uint8Array(12)),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
 Vue.createApp({
+  components:{AttachmentImage},
   data:()=>({
     quota:{blocked:false,windows:[],available:false,message:'正在读取额度'},quotaRefreshing:false,
     tab:'chat',messages:[],files:[],connected:false,toast:'',sessions:[],curSid:'',isNew:false,es:null,refreshTimer:null,
-    draft:'',draftFiles:[],uploading:false,sending:false,sendError:'',failedDrafts:[],live:emptyLive(),dragging:false,
+    draft:'',draftFiles:[],sentImageBlobs:{},uploading:false,sending:false,sendError:'',failedDrafts:[],live:emptyLive(),dragging:false,
     models:[],modelsScope:'',modelsLoading:false,modelsError:'',modelsRequest:0,modelChoice:'',effortChoice:'',
     preview:{open:false,url:'',name:'',kind:'',text:''}
   }),
@@ -15,14 +76,22 @@ Vue.createApp({
     modelScope(){return this.activeSession?.canSend?(this.isNew?'new':this.curSid):''},
     modelsReady(){return !!this.modelScope&&this.modelsScope===this.modelScope&&!this.modelsLoading},
     chosenModel(){return this.models.find(item=>item.model===this.modelChoice)},
-    pendingDrafts(){return this.failedDrafts.filter(item=>item.sid===this.curSid)}
+    pendingDrafts(){return this.failedDrafts.filter(item=>item.sid===this.curSid)},
+    uploadStatus(){return this.draftFiles.find(file=>file.uploading)?.progress||'正在上传…'},
+    hasUnsentAttachments(){return this.draftFiles.some(file=>!file.id)}
   },
   watch:{
     modelScope(){if(this.modelScope!==this.modelsScope)this.loadModels()},
     modelChoice(){this.reconcileEffort()}
   },
   mounted(){this.loadQuota();this.loadFiles();this.loadSessions().then(()=>{if(!this.isNew&&!this.curSid&&this.sessions.length)this.connect(this.sessions[0].id)});this.refreshTimer=setInterval(()=>{this.loadSessions();this.loadQuota()},30000)},
-  beforeUnmount(){if(this.es)this.es.close();clearInterval(this.refreshTimer);for(const file of [...this.draftFiles,...this.failedDrafts.flatMap(item=>item.files)])if(file.previewUrl)URL.revokeObjectURL(file.previewUrl);document.body.style.overflow=''},
+  beforeUnmount(){
+    if(this.es)this.es.close();
+    clearInterval(this.refreshTimer);
+    for(const file of [...this.draftFiles,...this.failedDrafts.flatMap(item=>item.files)])this.releaseDraftPreview(file);
+    for(const url of Object.values(this.sentImageBlobs))URL.revokeObjectURL(url);
+    document.body.style.overflow='';
+  },
   methods:{
     render(t){return md.render(t)},
     async loadQuota(){if(this.quotaRefreshing)return;this.quotaRefreshing=true;try{const r=await fetch('/api/quota');if(!r.ok)throw Error();this.quota=await r.json()}catch{this.quota={...this.quota,stale:true,message:this.quota.blocked?'额度已用完，请等待重置后刷新':'额度暂时无法刷新'}}finally{this.quotaRefreshing=false}},
@@ -76,12 +145,18 @@ Vue.createApp({
     },
     closePreview(){this.preview={open:false,url:'',name:'',kind:'',text:''};document.body.style.overflow=''},
     formatTime(t){return new Date(t).toLocaleString('zh-CN')},
+    openBlobPreview(url,name){
+      if(!url.startsWith('blob:'))return;
+      this.preview={open:true,url,name,kind:'image',text:''};
+      document.body.style.overflow='hidden';
+      this.$nextTick(()=>this.$refs.previewDialog?.focus());
+    },
     formatSessionTime(t){return new Date(t).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})},
     size(n){return n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KB':(n/1048576).toFixed(1)+' MB'},
     async loadFiles(){this.files=await (await fetch('/api/files')).json()},
     async loadSessions(){const response=await fetch('/api/sessions');if(!response.ok)throw Error('无法刷新会话列表');this.sessions=await response.json();if(!this.isNew&&this.curSid&&!this.sessions.some(s=>s.id===this.curSid)){if(this.sessions.length)this.connect(this.sessions[0].id);else this.clearSession()}},
-    clearSession(){if(this.es)this.es.close();this.es=null;this.curSid='';this.messages=[];this.live=emptyLive();this.sendError='';this.connected=false;this.isNew=false},
-    connect(sid){if(this.es)this.es.close();this.isNew=false;this.curSid=sid;this.messages=[];this.live=emptyLive();this.sendError='';this.connected=false;
+    clearSession(){if(this.preview.open)this.closePreview();if(this.es)this.es.close();this.es=null;this.curSid='';this.messages=[];this.live=emptyLive();this.sendError='';this.connected=false;this.isNew=false},
+    connect(sid){if(this.preview.open)this.closePreview();if(this.es)this.es.close();this.isNew=false;this.curSid=sid;this.messages=[];this.live=emptyLive();this.sendError='';this.connected=false;
       let es=new EventSource('/api/events?sid='+encodeURIComponent(sid));
       es.onopen=()=>{if(this.es===es)this.connected=true};
       es.onerror=()=>{if(this.es===es)this.connected=false};
@@ -104,31 +179,124 @@ Vue.createApp({
       });
       this.es=es},
     selectSession(sid){this.tab='chat';if(this.curSid!==sid)this.connect(sid)},
-    newSession(){if(this.sending)return;if((this.draft.trim()||this.draftFiles.length)&&!confirm('放弃未发送的内容并新建会话？'))return;this.clearSession();for(const file of this.draftFiles)if(file.previewUrl)URL.revokeObjectURL(file.previewUrl);this.draft='';this.draftFiles=[];this.isNew=true;this.tab='chat';this.$nextTick(()=>this.$refs.composerInput?.focus())},
+    newSession(){if(this.sending||this.uploading)return;if((this.draft.trim()||this.draftFiles.length)&&!confirm('放弃未发送的内容并新建会话？'))return;this.clearSession();for(const file of this.draftFiles)this.releaseDraftPreview(file);this.draft='';this.draftFiles=[];this.isNew=true;this.tab='chat';this.$nextTick(()=>this.$refs.composerInput?.focus())},
     async renameSession(session){const title=prompt('新的会话标题',session.title);if(title===null||title.trim()===session.title)return;try{const response=await fetch('/api/sessions/'+encodeURIComponent(session.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});const result=await response.json();if(!response.ok)throw Error(result.error||'重命名失败');await this.loadSessions();this.notify('已重命名')}catch(err){this.notify(err.message||'重命名失败')}},
     async deleteSession(session){if(!confirm('确定永久删除会话“'+session.title+'”？此操作无法撤销。'))return;try{const response=await fetch('/api/sessions/'+encodeURIComponent(session.id),{method:'DELETE'});const result=await response.json();if(!response.ok)throw Error(result.error||'删除失败');await this.loadSessions();this.notify('已删除会话')}catch(err){this.notify(err.message||'删除失败')}},
     notify(t){this.toast=t;setTimeout(()=>this.toast='',3000)},
     async copy(t){try{await navigator.clipboard.writeText(t);this.notify('已复制到剪贴板')}catch{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();const ok=document.execCommand('copy');a.remove();this.notify(ok?'已复制到剪贴板':'复制失败，请使用 HTTPS 或本机访问')}},
-    async uploadOne(file){let data=new FormData();data.append('file',file);let r=await fetch('/api/files',{method:'POST',body:data});let x=await r.json();if(!r.ok)throw Error(x.error);return x},
-    async upload(e){let file=e.target.files[0];if(!file)return;try{await this.uploadOne(file);await this.loadFiles();this.notify('上传成功，可复制文件提示词')}catch(err){this.notify(err.message||'上传失败')}e.target.value=''},
-    async addAttachments(items){
-      if(this.quota.blocked){this.quotaAlert();return}if(this.uploading||this.sending||!this.activeSession?.canSend)return;
-      this.uploading=true;
-      for(let file of Array.from(items)){
-        if(!file.name&&file.type.startsWith('image/'))file=new File([file],`粘贴图片-${Date.now()}.${file.type==='image/jpeg'?'jpg':'png'}`,{type:file.type});
-        try{
-          const saved=await this.uploadOne(file);
-          this.draftFiles.push({...saved,isImage:file.type.startsWith('image/'),previewUrl:file.type.startsWith('image/')?URL.createObjectURL(file):null});
-        }catch(err){this.notify(`${file.name||'文件'}：${err.message||'上传失败'}`)}
-      }
-      this.uploading=false;
-      await this.loadFiles();
+    async uploadOne(file,{uploadKey,onProgress}={}){
+      if(file.size>maxUploadBytes)throw Error(uploadSizeMessage);
+      const data=new FormData();
+      data.append('file',file);
+      return new Promise((resolve,reject)=>{
+        const request=new XMLHttpRequest();
+        let timer,settled=false,sent=false,lastLoaded=0;
+        function finish(error,saved){
+          if(settled)return;
+          settled=true;
+          clearTimeout(timer);
+          if(error)reject(error);
+          else resolve(saved);
+        }
+        function watchProgress(){
+          if(settled)return;
+          clearTimeout(timer);
+          timer=setTimeout(()=>{
+            finish(Error(sent?'服务器长时间未确认附件，请重试。':'上传长时间没有进展，请重试。'));
+            request.abort();
+          },uploadStallMs);
+        }
+        request.open('POST','/api/files');
+        request.responseType='json';
+        if(uploadKey)request.setRequestHeader('X-Upload-Id',uploadKey);
+        request.upload.onprogress=event=>{
+          if(event.loaded<=lastLoaded)return;
+          lastLoaded=event.loaded;
+          watchProgress();
+          if(event.lengthComputable)onProgress?.('正在上传 '+Math.floor(event.loaded/event.total*100)+'%');
+        };
+        request.upload.onload=()=>{
+          sent=true;
+          watchProgress();
+          onProgress?.('等待服务器确认…');
+        };
+        request.onprogress=watchProgress;
+        request.onerror=()=>finish(Error('无法连接上传服务，请重试。'));
+        request.onabort=()=>finish(Error('上传已中断，请重试。'));
+        request.onload=()=>{
+          if(request.status===401)return finish(Error('网页登录已失效，请重新登录后上传。'));
+          if(request.status===413)return finish(Error(uploadSizeMessage));
+          const saved=request.response;
+          if(request.status<200||request.status>=300||!saved?.id){
+            return finish(Error(saved?.error||'上传失败，请稍后重试。'));
+          }
+          finish(null,saved);
+        };
+        watchProgress();
+        try{request.send(data)}catch{finish(Error('无法读取附件，请重新粘贴或选取文件。'))}
+      });
     },
-    handlePaste(e){const items=Array.from(e.clipboardData?.items||[]).filter(x=>x.kind==='file').map(x=>x.getAsFile()).filter(Boolean);if(items.length){e.preventDefault();this.addAttachments(items)}},
+    async upload(e){let file=e.target.files[0];if(!file)return;try{await this.uploadOne(file);void this.loadFiles().catch(()=>{});this.notify('上传成功，可复制文件提示词')}catch(err){this.notify(err.message||'上传失败')}e.target.value=''},
+    async addAttachments(items,fromClipboard=false){
+      if(this.quota.blocked){this.quotaAlert();return}if(this.uploading||this.sending||!this.activeSession?.canSend)return;
+      const drafts=[];
+      for(const source of Array.from(items)){
+        if(source.size>maxUploadBytes){this.notify(uploadSizeMessage);continue}
+        const file=fromClipboard?clipboardFile(source):source;
+        const canPreview=['image/png','image/jpeg'].includes(file.type);
+        this.draftFiles.push({
+          name:file.name||'附件',pendingFile:file,uploadKey:newUploadKey(),
+          uploading:false,progress:'等待上传…',error:'',
+          previewUrl:canPreview?URL.createObjectURL(source):null
+        });
+        drafts.push(this.draftFiles.at(-1));
+      }
+      if(drafts.length)await this.uploadAttachments(drafts);
+    },
+    async uploadAttachments(drafts){
+      if(this.quota.blocked){this.quotaAlert();return}
+      if(this.uploading||this.sending||!this.activeSession?.canSend)return;
+      this.uploading=true;
+      let added=false;
+      try{
+        for(const draft of drafts){
+          if(!draft.pendingFile||!this.draftFiles.includes(draft))continue;
+          draft.uploading=true;
+          draft.progress='正在上传…';
+          draft.error='';
+          try{
+            const saved=await this.uploadOne(draft.pendingFile,{
+              uploadKey:draft.uploadKey,onProgress:label=>draft.progress=label
+            });
+            if(!draft.previewUrl&&/\.(png|jpe?g)$/i.test(saved.name)){
+              const type=/\.png$/i.test(saved.name)?'image/png':'image/jpeg';
+              draft.previewUrl=URL.createObjectURL(draft.pendingFile.slice(0,draft.pendingFile.size,type));
+            }
+            Object.assign(draft,{id:saved.id,name:saved.name,resourceId:saved.resourceId,pendingFile:null,progress:''});
+            added=true;
+          }catch(err){
+            draft.error=err.message||'上传失败，请重试。';
+            draft.progress='';
+          }finally{draft.uploading=false}
+        }
+      }finally{this.uploading=false}
+      if(added)void this.loadFiles().catch(()=>{});
+    },
+    handlePaste(e){
+      const clipboard=e.clipboardData;
+      const items=Array.from(clipboard?.items||[]).filter(item=>item.kind==='file').map(item=>item.getAsFile()).filter(Boolean);
+      const files=items.length?items:Array.from(clipboard?.files||[]);
+      if(!files.length)return;
+      e.preventDefault();
+      return this.addAttachments(files,true);
+    },
     handleEnter(e){if(e.isComposing)return;e.preventDefault();this.submitDraft()},
     handleDrop(e){this.dragging=false;if(e.dataTransfer?.files?.length)this.addAttachments(e.dataTransfer.files)},
     handlePick(e){this.addAttachments(e.target.files);e.target.value=''},
-    removeAttachment(i){const file=this.draftFiles[i];if(file.previewUrl)URL.revokeObjectURL(file.previewUrl);this.draftFiles.splice(i,1)},
+    releaseDraftPreview(file){
+      if(file.previewUrl&&this.sentImageBlobs[file.resourceId]!==file.previewUrl)URL.revokeObjectURL(file.previewUrl);
+    },
+    removeAttachment(i){const file=this.draftFiles[i];if(file.uploading)return;this.releaseDraftPreview(file);this.draftFiles.splice(i,1)},
     async sendRequest(url,options){
       const unknown='暂时无法确认发送结果，请先查看会话记录，再决定是否重试。你的输入已保留。';
       const response=await fetch(url,options).catch(()=>{throw Error(unknown)});
@@ -155,7 +323,7 @@ Vue.createApp({
           if(status.status==='queued'||status.status==='running')continue;
           if(status.status==='failed')throw Error(status.error||'处理失败，可以恢复输入后重试。');
           if(status.status!=='complete')throw Error('暂时无法确认发送结果，请先查看会话记录。');
-          for(const file of item.files)if(file.previewUrl)URL.revokeObjectURL(file.previewUrl);
+          for(const file of item.files)this.releaseDraftPreview(file);
           if(status.archiveError)this.notify(status.archiveError);
           break;
         }
@@ -173,6 +341,7 @@ Vue.createApp({
     async submitDraft(){
       if(this.quota.blocked){this.quotaAlert();return}
       if(this.uploading||this.sending||(!this.curSid&&!this.isNew)||!this.activeSession?.canSend)return;
+      if(this.hasUnsentAttachments){this.sendError='请先重试或移除未上传的附件。';return}
       const text=this.draft.trim(),files=this.draftFiles.map(file=>file.id);
       if(!text&&!files.length)return;
       if(this.modelChoice&&!this.modelsReady){
@@ -189,6 +358,9 @@ Vue.createApp({
       try{
         const result=await this.sendRequest('/api/send',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
         if(!result.turnId||!result.sid)throw Error('暂时无法确认发送结果，请先查看会话记录。');
+        for(const file of submitted.files){
+          if(file.previewUrl&&attachmentResourceId.test(file.resourceId))this.sentImageBlobs[file.resourceId]=file.previewUrl;
+        }
         this.draft='';
         this.draftFiles=[];
         if(creating&&this.isNew){

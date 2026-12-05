@@ -5,6 +5,9 @@
 .s-time{display:block;margin:3px 0 0;font-size:11px}
 .image-link{display:inline-block;max-width:100%;margin:10px 0}
 .image-link img{display:block;max-width:100%;max-height:70vh;width:auto;height:auto;border-radius:10px}
+.message-attachments{display:flex;flex-wrap:wrap;gap:8px}
+.message-attachment{min-width:0;max-width:100%}
+.attachment-loading{color:#737c73;font-size:13px;overflow-wrap:anywhere}
 @media(max-width:700px){#app{display:block}aside{position:static;width:100%;height:auto;padding:18px}.brand{justify-content:flex-start;margin-bottom:16px}.brand strong,.nav span,.side-bottom{display:initial}.side-label{display:block}.nav{justify-content:flex-start;font-size:16px}.session-list{max-height:180px}main{margin-left:0;width:100%}footer{left:0}}
 
 .content{padding-bottom:300px}
@@ -17,6 +20,10 @@
 .draft-file img{width:32px;height:32px;object-fit:cover;border-radius:4px}
 .draft-file span{overflow-wrap:anywhere}
 .draft-file button{font-size:18px;line-height:1;color:#7c857b}
+.draft-file.failed{border-color:#dfb7b2}
+.attachment-details{display:flex;flex-direction:column;min-width:0}
+.attachment-error{color:#942c25}
+.draft-file .retry-attachment{flex:none;color:#347952;font-size:12px}
 .composer-actions{display:flex;align-items:center;gap:8px;padding:6px 4px 0}
 .composer-hint{margin-right:auto;color:#8d968c;font-size:12px}
 .composer-actions .outline,.composer-actions .primary{padding:6px 12px;font-size:13px}

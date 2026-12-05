@@ -28,6 +28,7 @@ const resourcesFile=path.join(__dirname,'.data/resources.json');
 const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const imageName=/^[a-z0-9][a-z0-9._-]*\.(?:png|jpe?g|webp|gif)$/i;
 const resourceId=/^[a-f0-9]{32}$/;
+const uploadId=/^[a-f0-9]{24}--[^/\\\x00-\x1f\x7f]{1,150}$/;
 const cli=process.env.CODEX_CHAT_CLI||path.join(os.homedir(),'.node/bin/codex');
 function cliEnvironment(){return{...process.env,PATH:[path.dirname(process.execPath),process.env.PATH].filter(Boolean).join(path.delimiter)}}
 const quota=createQuota({cli,cwd:__dirname,env:cliEnvironment,stateFile:path.join(__dirname,'.data/quota-block.json')});
@@ -141,19 +142,57 @@ app.disable('x-powered-by');app.use((q,s,n)=>{s.set({'X-Content-Type-Options':'n
 app.get('/login',(q,s)=>{if(![token,'laoluniubi','laoliuniubi'].includes(q.query.token))return s.sendStatus(403);s.setHeader('Set-Cookie',`demo_auth=${token}; HttpOnly; SameSite=Strict; Path=/`);s.redirect('/')});
 app.use((q,s,n)=>{if(!(q.headers.cookie||'').split(';').some(c=>c.trim()===`demo_auth=${token}`))return s.sendStatus(401);if(!['GET','HEAD'].includes(q.method)&&q.get('origin')!==`${q.protocol}://${q.get('host')}`)return s.sendStatus(403);n()});
 app.get('/vue.js',(q,s)=>s.sendFile(require.resolve('vue/dist/vue.global.prod.js')));app.get('/markdown.js',(q,s)=>s.sendFile(path.join(path.dirname(require.resolve('markdown-it/package.json')),'dist/browser/markdown-it.umd.min.js')));app.use(express.static(path.join(__dirname,'public')));
+const imageMarker=/^<image(?:\s[^\r\n]*)?>$/;
+function uploadedImages(paths){
+  const attachments=new Map();
+  for(const file of paths){
+    if(typeof file!=='string'||path.dirname(file)!==root)continue;
+    const name=path.basename(file);
+    if(!uploadId.test(name)||!/\.(png|jpe?g)$/i.test(name))continue;
+    const resource=registerResource(file,[root]);
+    if(resource)attachments.set(resource.id,{resourceId:resource.id,name:name.slice(26)});
+  }
+  return [...attachments.values()];
+}
+function userMessageContent(parts){
+  const text=[],paths=[];
+  let hasImage=false;
+  for(let i=0;i<parts.length;i++){
+    const part=parts[i];
+    if(part.type==='input_image'){
+      hasImage=true;
+      const envelope=parts[i-1]?.text;
+      if(imageMarker.test(envelope))paths.push(envelope.match(/\bpath="(.+)"\s*>$/)?.[1]);
+    }else if(['input_text','text'].includes(part.type)){
+      if(parts[i+1]?.type==='input_image'&&imageMarker.test(part.text))continue;
+      if(parts[i-1]?.type==='input_image'&&part.text==='</image>')continue;
+      text.push(part.text||'');
+    }
+  }
+  return{text:text.join('\n'),hasImage,attachments:uploadedImages(paths)};
+}
 function messages(file){
   const result=[];
+  let lastUser;
   for(const line of fs.readFileSync(file,'utf8').split('\n'))try{
     const x=JSON.parse(line),p=x.payload;
     if(x.type==='event_msg'&&p.type==='item_completed'&&p.item?.type==='Extension'&&!p.item.failure){
       const url=imageUrl(p.item.savedPath);
       if(url)result.push({id:'image:'+String(p.item.generationId||p.item.id||result.length),role:'assistant',text:'',imageUrl:url,time:x.timestamp});
     }
+    if(x.type==='event_msg'&&p.type==='item_completed'&&p.item?.type==='UserMessage'&&p.turn_id&&p.turn_id===lastUser?.turnId){
+      const attachments=uploadedImages((p.item.content||[]).filter(part=>part.type==='local_image').map(part=>part.path));
+      if(attachments.length)lastUser.message.attachments=attachments;
+    }
     if(x.type!=='response_item'||p.type!=='message'||!['user','assistant'].includes(p.role))continue;
-    const text=(p.content||[]).filter(c=>['input_text','output_text','text'].includes(c.type)).map(c=>c.text||'').join('\n');
-    if(!text||text.startsWith('<environment_context>'))continue;
+    const user=p.role==='user'?userMessageContent(p.content||[]):null;
+    const text=user?.text??(p.content||[]).filter(c=>['input_text','output_text','text'].includes(c.type)).map(c=>c.text||'').join('\n');
+    if((!text&&!user?.hasImage)||text.startsWith('<environment_context>'))continue;
     const displayText=rewriteLocalLinks(text,file);
-    result.push({id:p.id||String(result.length),role:p.role,text,...(displayText!==text?{displayText}:{}),time:x.timestamp,phase:p.phase});
+    const message={id:p.id||String(result.length),role:p.role,text,...(displayText!==text?{displayText}:{}),time:x.timestamp,phase:p.phase};
+    if(user?.attachments.length)message.attachments=user.attachments;
+    result.push(message);
+    if(user)lastUser={turnId:p.internal_chat_message_metadata_passthrough?.turn_id,message};
   }catch{}
   return result;
 }
@@ -165,7 +204,7 @@ function archiveWebSession(sid){
   fs.mkdirSync(path.dirname(target),{recursive:true});
   const known=new Set();
   if(fs.existsSync(target))for(const line of fs.readFileSync(target,'utf8').split('\n'))try{const row=JSON.parse(line);if(row.kind==='web_session_message'&&row.session_id===sid)known.add(row.id+':'+row.timestamp)}catch{}
-  const rows=messages(selected.file).filter(message=>message.imageUrl||message.text&&!message.text.startsWith('# AGENTS.md instructions')).map(message=>({kind:'web_session_message',session_id:sid,id:message.id,timestamp:message.time,role:message.role,text:message.text,imageUrl:message.imageUrl||null})).filter(row=>!known.has(row.id+':'+row.timestamp));
+  const rows=messages(selected.file).filter(message=>message.imageUrl||message.attachments?.length||message.text&&!message.text.startsWith('# AGENTS.md instructions')).map(message=>({kind:'web_session_message',session_id:sid,id:message.id,timestamp:message.time,role:message.role,text:message.text,imageUrl:message.imageUrl||null,...(message.attachments?{attachments:message.attachments}:{})})).filter(row=>!known.has(row.id+':'+row.timestamp));
   if(rows.length)fs.appendFileSync(target,rows.map(row=>JSON.stringify(row)+'\n').join(''),{mode:0o600});
 }
 app.get('/api/quota',async(q,s)=>s.json(await quota.get()));
@@ -265,7 +304,6 @@ app.get('/api/events',(q,s)=>{
     activity.off(sid,onActivity);
   });
 });
-const uploadId=/^[a-f0-9]{24}--[^/\\\x00-\x1f\x7f]{1,150}$/;
 function classifySendFailure(details,turnId){
   if(details.some(isQuotaError))return{code:'QUOTA_EXHAUSTED',error:exhaustedMessage};
   const diagnostic=details.map(value=>typeof value==='string'?value:JSON.stringify(value)).join('\n');
@@ -414,7 +452,76 @@ app.get('/api/send/:turnId',(q,s)=>{
   s.json(turn);
 });
 app.get('/api/files',(q,s)=>s.json(fs.readdirSync(root,{withFileTypes:true}).filter(e=>e.isFile()&&/^[a-f0-9]{24}--/.test(e.name)).map(e=>{let p=path.join(root,e.name),st=fs.statSync(p),resource=registerResource(p,[root]);return{id:e.name,name:e.name.slice(26),path:p,size:st.size,created:st.birthtime,resourceId:resource?.id,resourceUrl:resource?.url}}).sort((a,b)=>new Date(b.created)-new Date(a.created))));
-const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:10485760,files:1}}).single('file');
-app.post('/api/files',(q,s)=>upload(q,s,err=>{if(err||!q.file)return s.status(400).json({error:'请选择不超过 10 MB 的文件'});let f=q.file,name=path.basename(f.originalname.replace(/\\/g,'/')).normalize('NFC').replace(/[\x00-\x1f\x7f]/g,'').slice(0,150),ext=path.extname(name).toLowerCase(),b=f.buffer;let png=b.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex')),jpg=b.length>3&&b[0]===255&&b[1]===216&&b[2]===255,pdf=b.subarray(0,5).toString()==='%PDF-',txt=!b.includes(0)&&!new TextDecoder('utf-8').decode(b).includes('\ufffd');if(!((ext==='.png'&&png)||(['.jpg','.jpeg'].includes(ext)&&jpg)||(ext==='.pdf'&&pdf)||(['.txt','.md','.csv','.json'].includes(ext)&&txt)))return s.status(400).json({error:'仅接受有效的 TXT、MD、CSV、JSON、PNG、JPG 或 PDF'});let id=crypto.randomBytes(12).toString('hex')+'--'+name;fs.writeFileSync(path.join(root,id),b,{flag:'wx',mode:0o600});let resource=registerResource(path.join(root,id),[root]);s.json({id,name,path:path.join(root,id),resourceId:resource?.id,resourceUrl:resource?.url})}));
+const maxUploadBytes=10*1024*1024;
+const uploadSizeMessage='单个附件不能超过 10 MB。';
+const upload=multer({storage:multer.memoryStorage(),limits:{fileSize:maxUploadBytes+1,files:1}}).single('file');
+
+function validatedUploadName(file){
+  let decoded=file.originalname;
+  if(/^[\x00-\xff]*$/.test(decoded)){
+    try{decoded=new TextDecoder('utf-8',{fatal:true}).decode(Buffer.from(decoded,'latin1'))}catch{}
+  }
+  const name=path.basename(decoded.replace(/\\/g,'/')).normalize('NFC').replace(/[\x00-\x1f\x7f]/g,'');
+  const originalExt=path.extname(name);
+  const bytes=file.buffer;
+  const png=bytes.subarray(0,8).equals(Buffer.from('89504e470d0a1a0a','hex'));
+  const jpg=bytes.length>3&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;
+  const ext=originalExt||(png?'.png':jpg?'.jpg':'');
+  switch(ext.toLowerCase()){
+    case '.png':if(!png)return null;break;
+    case '.jpeg':
+    case '.jpg':if(!jpg)return null;break;
+    case '.pdf':if(bytes.subarray(0,5).toString()!=='%PDF-')return null;break;
+    case '.txt':
+    case '.md':
+    case '.csv':
+    case '.json':
+      if(bytes.includes(0))return null;
+      try{new TextDecoder('utf-8',{fatal:true}).decode(bytes)}catch{return null}
+      break;
+    default:return null;
+  }
+
+  // Leave room for the generated ID and keep the extension for Codex attachments.
+  const stem=name.slice(0,name.length-originalExt.length).trim()||'附件';
+  let safeStem='',size=Buffer.byteLength(ext);
+  for(const character of stem){
+    size+=Buffer.byteLength(character);
+    if(size>229||safeStem.length+character.length+ext.length>150)break;
+    safeStem+=character;
+  }
+  return safeStem+ext;
+}
+
+app.post('/api/files',(q,s)=>upload(q,s,err=>{
+  if(err?.code==='LIMIT_FILE_SIZE'||q.file?.size>maxUploadBytes)return s.status(413).json({error:uploadSizeMessage});
+  if(err||!q.file)return s.status(400).json({error:'请选择一个有效文件。'});
+  const name=validatedUploadName(q.file);
+  if(!name)return s.status(400).json({error:'仅接受有效的 TXT、MD、CSV、JSON、PNG、JPG 或 PDF。'});
+  const uploadKey=q.get('X-Upload-Id');
+  if(uploadKey&&!/^[a-f0-9]{24}$/.test(uploadKey))return s.status(400).json({error:'附件编号无效，请重新选择文件。'});
+  const id=(uploadKey||crypto.randomBytes(12).toString('hex'))+'--'+name,file=path.join(root,id);
+  const temporary=path.join(root,'.upload-'+crypto.randomUUID());
+  try{
+    fs.writeFileSync(temporary,q.file.buffer,{flag:'wx',mode:0o600});
+    fs.linkSync(temporary,file);
+  }catch(error){
+    if(error.code!=='EEXIST'||!uploadKey){
+      console.warn('Could not save uploaded file',{code:error.code});
+      return s.status(500).json({error:'服务器无法保存附件，请稍后重试。'});
+    }
+    // The server may have saved the attachment before the browser lost the response.
+    try{
+      const stat=fs.lstatSync(file);
+      if(!stat.isFile()||stat.uid!==process.getuid()||stat.size!==q.file.size||!fs.readFileSync(file).equals(q.file.buffer)){
+        return s.status(409).json({error:'附件编号冲突，请移除后重新选择文件。'});
+      }
+    }catch{return s.status(500).json({error:'服务器暂时无法读取附件，请重试。'})}
+  }finally{
+    try{fs.unlinkSync(temporary)}catch(error){if(error.code!=='ENOENT')console.warn('Could not clean temporary upload',{code:error.code})}
+  }
+  const resource=registerResource(file,[root]);
+  s.json({id,name,path:file,resourceId:resource?.id,resourceUrl:resource?.url});
+}));
 if(require.main===module)app.listen(5555,'0.0.0.0',()=>console.log(`http://127.0.0.1:5555/login?token=${token}\nhttp://<server-ip>:5555/login?token=${token}`));
 module.exports={archiveWebSession,app};
